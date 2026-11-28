@@ -1,0 +1,59 @@
+name: Generate Hindi story video
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "कहानी का विषय"
+        required: true
+        default: "एक गरीब किसान को खेत में जादुई सोने का घड़ा मिलता है"
+        type: string
+      duration:
+        description: "वीडियो अवधि सेकंड में (पहले 10 रखें)"
+        required: true
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate MP4
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "Repository secret OPENAI_API_KEY is missing."
+            exit 1
+          fi
+          python main.py --topic "${{ inputs.topic }}" --duration "${{ inputs.duration }}" --output output/story.mp4
+
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hindi-story-video
+          path: output/story.mp4
+          if-no-files-found: error
+          retention-days: 7
