@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import edge_tts
@@ -40,8 +41,12 @@ def request_json(url, api_key, payload=None):
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }, method="GET" if body is None else "POST")
-    with urlopen(req, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urlopen(req, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"WaveSpeed API HTTP {exc.code}: {detail}") from exc
 
 def generate_clip(api_key, prompt, path):
     # Submit exactly once: an uncertain submit must not be repeated because it may be billed twice.
