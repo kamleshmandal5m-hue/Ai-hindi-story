@@ -9,7 +9,7 @@ on:
         default: "एक गरीब किसान को खेत में जादुई सोने का घड़ा मिलता है"
         type: string
       duration:
-        description: "वीडियो अवधि सेकंड में (पहले 10 रखें)"
+        description: "वीडियो अवधि सेकंड में (10 से 900)"
         required: true
         default: "10"
         type: string
@@ -20,36 +20,31 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
       - name: Install FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-
-      - name: Generate MP4
+      - name: Generate MP4 with Wan 2.2
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          WAVESPEED_API_KEY: ${{ secrets.WAVESPEED_API_KEY }}
         run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
-            echo "Repository secret OPENAI_API_KEY is missing."
+          if [ -z "$WAVESPEED_API_KEY" ]; then
+            echo "Repository secret WAVESPEED_API_KEY is missing."
             exit 1
           fi
           python main.py --topic "${{ inputs.topic }}" --duration "${{ inputs.duration }}" --output output/story.mp4
-
       - name: Upload MP4 artifact
         uses: actions/upload-artifact@v4
         with:
