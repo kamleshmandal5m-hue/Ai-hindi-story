@@ -13,8 +13,8 @@ import edge_tts
 from moviepy import VideoFileClip, concatenate_videoclips
 
 VOICE = "hi-IN-MadhurNeural"
-API_URL = "https://api.wavespeed.ai/api/v3/wavespeed-ai/wan-2.2/t2v-480p"
-RESULT_URL = "https://api.wavespeed.ai/api/v3/predictions/{}/result"
+SPACE_URL = "https://lightricks-ltx-video-distilled.hf.space"
+API_NAME = "text_to_video"
 
 BEATS = [
     ("गाँव में एक गरीब किसान रहता था। वह मेहनती था, लेकिन उसके पास बहुत कम साधन थे।",
@@ -35,65 +35,91 @@ BEATS = [
      "A once struggling Indian village becomes lively and prosperous, the humble farmer smiles among grateful villagers, golden evening light, realistic cinematic wide shot.")
 ]
 
-def request_json(url, api_key, payload=None):
-    body = None if payload is None else json.dumps(payload).encode("utf-8")
-    req = Request(url, data=body, headers={
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }, method="GET" if body is None else "POST")
+def generate_clip(prompt, path):
+    # Public Hugging Face ZeroGPU Space: no paid API key or billing setup.
+    data = [
+        prompt + " Photorealistic live-action film, consistent same farmer, natural human movement, no text, no watermark.",
+        "worst quality, blurry, distorted face, extra fingers, cartoon, watermark",
+        "",
+        "",
+        480, 832,
+        "text-to-video",
+        5.0,
+        9,
+        42,
+        True,
+        1.0,
+        True,
+    ]
+    headers = {"Content-Type": "application/json"}
+    hf_token = os.getenv("HF_TOKEN")
+    if hf_token:
+        headers["Authorization"] = f"Bearer {hf_token}"
+
+    submit = Request(
+        f"{SPACE_URL}/gradio_api/call/{API_NAME}",
+        data=json.dumps({"data": data}).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
     try:
-        with urlopen(req, timeout=60) as response:
-            return json.loads(response.read().decode("utf-8"))
+        with urlopen(submit, timeout=60) as response:
+            submitted = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"WaveSpeed API HTTP {exc.code}: {detail}") from exc
+        raise RuntimeError(f"Free Hugging Face Space submit failed (HTTP {exc.code}): {detail}") from exc
 
-def generate_clip(api_key, prompt, path):
-    # Submit exactly once: an uncertain submit must not be repeated because it may be billed twice.
-    submitted = request_json(API_URL, api_key, {
-        "prompt": prompt + " Photorealistic live-action film, consistent same farmer, natural human movement, no text, no watermark.",
-        "negative_prompt": "cartoon, animation, blurry, distorted face, extra fingers, subtitles, watermark",
-        "size": "832*480",
-        "duration": 5,
-    })
-    task = submitted.get("data", submitted)
-    task_id = task.get("id")
-    if not task_id:
-        raise RuntimeError(f"Wan API did not return a task id: {submitted}")
-    deadline = time.time() + 900
-    while time.time() < deadline:
-        result_body = request_json(RESULT_URL.format(task_id), api_key)
-        result = result_body.get("data", result_body)
-        status = result.get("status")
-        if status == "completed":
-            outputs = result.get("outputs") or []
-            video_url = outputs[0] if outputs else None
-            if isinstance(video_url, dict):
-                video_url = video_url.get("url")
+    event_id = submitted.get("event_id")
+    if not event_id:
+        raise RuntimeError(f"Free Space did not return an event id: {submitted}")
+
+    result_req = Request(
+        f"{SPACE_URL}/gradio_api/call/{API_NAME}/{event_id}",
+        headers=headers,
+        method="GET",
+    )
+    try:
+        with urlopen(result_req, timeout=360) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Free Hugging Face Space result failed (HTTP {exc.code}): {detail}") from exc
+
+    for block in reversed([b for b in raw.split("\n\n") if b.strip()]):
+        event = None
+        payload = None
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                payload = line.split(":", 1)[1].strip()
+        if event == "error":
+            raise RuntimeError(f"Free video generation failed: {payload}")
+        if event == "complete" and payload:
+            result = json.loads(payload)
+            first = result[0] if isinstance(result, list) else result
+            video_info = first.get("video") if isinstance(first, dict) else None
+            video_url = video_info.get("url") if isinstance(video_info, dict) else None
+            if not video_url and isinstance(first, dict):
+                video_url = first.get("url")
             if not video_url:
-                raise RuntimeError(f"Wan completed without a video URL: {result}")
-            with urlopen(video_url, timeout=120) as response:
-                path.write_bytes(response.read())
+                raise RuntimeError(f"Free Space returned no video URL: {result}")
+            with urlopen(video_url, timeout=120) as video_response:
+                path.write_bytes(video_response.read())
             return
-        if status in {"failed", "cancelled", "timeout", "deleted"}:
-            raise RuntimeError(f"Wan generation {status}: {result.get('error', result)}")
-        time.sleep(3)
-    raise TimeoutError(f"Wan task {task_id} did not finish within 15 minutes")
+    raise RuntimeError("Free Hugging Face Space timed out or closed before returning a video. Try again later; its GPU queue is shared.")
 
 async def make_voice(text, path):
     await edge_tts.Communicate(text=text, voice=VOICE, rate="+0%").save(str(path))
 
 def main():
-    parser = argparse.ArgumentParser(description="Hindi story video generator using Wan 2.2")
+    parser = argparse.ArgumentParser(description="Free Hindi story video generator using a public Hugging Face Space")
     parser.add_argument("--topic", required=True, help="कहानी का विषय")
-    parser.add_argument("--duration", type=int, default=10, help="वीडियो अवधि सेकंड में (10 से 900)")
+    parser.add_argument("--duration", type=int, default=10, help="वीडियो अवधि सेकंड में (10 से 40)")
     parser.add_argument("--output", default="output/story.mp4")
     args = parser.parse_args()
-    if not 10 <= args.duration <= 900:
-        parser.error("--duration 10 से 900 सेकंड के बीच होना चाहिए")
-    api_key = os.getenv("WAVESPEED_API_KEY")
-    if not api_key:
-        raise SystemExit("GitHub Secret WAVESPEED_API_KEY सेट नहीं है।")
+    if not 10 <= args.duration <= 40:
+        parser.error("--duration 10 से 40 सेकंड के बीच होना चाहिए")
     if not shutil.which("ffmpeg"):
         raise SystemExit("FFmpeg install नहीं है।")
 
@@ -109,8 +135,8 @@ def main():
             line, visual = BEATS[i % len(BEATS)]
             prompt = f"Story topic: {args.topic}. Scene {i+1}: {visual}"
             clip_path = workdir / f"scene_{i+1:03}.mp4"
-            print(f"Wan 2.2 दृश्य {i+1}/{count} बना रहा है...")
-            generate_clip(api_key, prompt, clip_path)
+            print(f"Free Hugging Face दृश्य {i+1}/{count} बना रहा है...")
+            generate_clip(prompt, clip_path)
             narration.append(line)
             clips.append(VideoFileClip(str(clip_path)))
 
